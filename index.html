@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Heart &amp; Infinity</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%;
+      background-color: #08080a;
+      overflow: hidden;
+      display: flex; align-items: center; justify-content: center;
+      font-family: ui-monospace, Consolas, "DejaVu Sans Mono", monospace;
+    }
+    canvas {
+      display: block;
+      width: min(100vw, calc(100vh * 720 / 704));
+      height: min(100vh, calc(100vw * 704 / 720));
+      background-color: #08080a;
+    }
+    .hud {
+      position: fixed; bottom: 14px; right: 14px;
+      display: flex; gap: 8px; opacity: 0.45; transition: opacity 0.2s;
+    }
+    .hud:hover { opacity: 1; }
+    button {
+      background: rgba(20, 20, 26, 0.85);
+      color: #f5f0eb;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 6px 10px; font-size: 12px; cursor: pointer; border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="asciiCanvas"></canvas>
+
+  <!-- Audio menggunakan URL raw GitHub -->
+  <audio id="bgMusic" loop preload="auto" autoplay>
+    <source
+      src="https://raw.githubusercontent.com/bara0015/loveyou/3c59eefc6ea2bcc09c05fe8635ec18fced7cb72f/ssstik.io_1797823300684.mp3"
+      type="audio/mpeg"
+    />
+  </audio>
+
+  <div class="hud">
+    <button id="musicBtn" type="button">🔊 Music</button>
+    <button id="toggleBtn" type="button">Pause</button>
+    <button id="restartBtn" type="button">Restart</button>
+  </div>
+
+  <script>
+    (() => {
+      // ============================================================
+      // 0. Audio Autoplay Setup (dengan fallback interaksi pertama)
+      // ============================================================
+      const bgMusic = document.getElementById("bgMusic");
+      const musicBtn = document.getElementById("musicBtn");
+
+      function updateMusicBtn() {
+        musicBtn.textContent = bgMusic.paused ? "🔇 Play Music" : "🔊 Music On";
+      }
+
+      function tryPlayMusic() {
+        if (!bgMusic.paused) return;
+        const playPromise = bgMusic.play();
+        if (playPromise !== undefined) {
+          playPromise
+            .then(() => {
+              updateMusicBtn();
+              window.removeEventListener("click", unlockAudio);
+              window.removeEventListener("touchstart", unlockAudio);
+            })
+            .catch(() => {
+              // Browser memblokir autoplay, tunggu interaksi pertama user
+              updateMusicBtn();
+            });
+        }
+      }
+
+      function unlockAudio(e) {
+        if (e.target === musicBtn) return;
+        tryPlayMusic();
+      }
+
+      // Coba putar otomatis saat halaman terbuka
+      window.addEventListener("load", tryPlayMusic);
+      window.addEventListener("click", unlockAudio, { passive: true });
+      window.addEventListener("touchstart", unlockAudio, { passive: true });
+
+      musicBtn.addEventListener("click", () => {
+        if (bgMusic.paused) {
+          bgMusic.play().then(updateMusicBtn).catch(() => {});
+        } else {
+          bgMusic.pause();
+          updateMusicBtn();
+        }
+      });
+
+      // ============================================================
+      // 1. Constants (exact match to Python/Pygame script)
+      // ============================================================
+      const BPM = 72.0;
+      const T_BEAT = 60.0 / BPM;
+      const DRAW = 3.2;
+      const T_FILL = 2.2;
+      const T_FIN = 18.0;
+
+      const COLS = 90, ROWS = 44;
+      const CELL_W = 8, CELL_H = 16;
+      const WIN_W = COLS * CELL_W, WIN_H = ROWS * CELL_H;
+
+      const SCARLET = [235.0, 52.0, 28.0];
+      const GOLD = [255.0, 185.0, 65.0];
+      const WHITE = [255.0, 250.0, 245.0];
+      const BG_COLOR = "#08080a";
+
+      const ASCII_RAMP = " .:-=+*#%@";
+      const RAMP_LEN = ASCII_RAMP.length;
+
+      const HEART_SAMPLES = 260;
+      const INF_SAMPLES = 420;
+      const TOTAL_CELLS = ROWS * COLS;
+
+      const canvas = document.getElementById("asciiCanvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+
+      const gx = new Float32Array(TOTAL_CELLS);
+      const gy = new Float32Array(TOTAL_CELLS);
+      for (let r = 0; r < ROWS; r++) {
+        const y = (r + 0.5) * CELL_H - WIN_H * 0.5;
+        for (let c = 0; c < COLS; c++) {
+          const idx = r * COLS + c;
+          gx[idx] = (c + 0.5) * CELL_W - WIN_W * 0.5;
+          gy[idx] = y;
+        }
+      }
+
+      const thArr = new Float32Array(HEART_SAMPLES);
+      for (let i = 0; i < HEART_SAMPLES; i++) thArr[i] = (i / (HEART_SAMPLES - 1)) * 2.0 * Math.PI;
+
+      const tiArr = new Float32Array(INF_SAMPLES);
+      for (let i = 0; i < INF_SAMPLES; i++) tiArr[i] = (i / INF_SAMPLES) * 2.0 * Math.PI;
+
+      const hxArr = new Float32Array(HEART_SAMPLES);
+      const hyArr = new Float32Array(HEART_SAMPLES);
+      const ixArr = new Float32Array(INF_SAMPLES);
+      const iyArr = new Float32Array(INF_SAMPLES);
+
+      const shineBuf = new Float32Array(TOTAL_CELLS);
+      const rgbR = new Float32Array(TOTAL_CELLS);
+      const rgbG = new Float32Array(TOTAL_CELLS);
+      const rgbB = new Float32Array(TOTAL_CELLS);
+
+      function smooth(x) {
+        if (x <= 0.0) return 0.0;
+        if (x >= 1.0) return 1.0;
+        return x * x * (3.0 - 2.0 * x);
+      }
+
+      function beatVal(t) {
+        const x = (t - T_BEAT) * BPM / 60.0;
+        if (x < 0.0) return 0.0;
+        const ph = x % 1.0;
+        return Math.exp(-9.0 * ph) + (ph > 0.3 ? 0.55 * Math.exp(-9.0 * (ph - 0.3)) : 0.0);
+      }
+
+      function computeHeartCurve(s) {
+        const k = 13.5, hy = -10.0;
+        let tipY = -Infinity, topY = Infinity;
+        for (let i = 0; i < HEART_SAMPLES; i++) {
+          const th = thArr[i];
+          const sinT = Math.sin(th);
+          const x = 16.0 * sinT * sinT * sinT;
+          const y = 13.0 * Math.cos(th) - 5.0 * Math.cos(2.0 * th) - 2.0 * Math.cos(3.0 * th) - Math.cos(4.0 * th);
+          const px = x * k * s;
+          const py = hy - (y + 2.54) * k * s;
+          hxArr[i] = px; hyArr[i] = py;
+          if (py > tipY) tipY = py;
+          if (py < topY) topY = py;
+        }
+        return { tipY, topY };
+      }
+
+      function computeInfCurve(s) {
+        const a = 175.0, ty = 15.0;
+        for (let i = 0; i < INF_SAMPLES; i++) {
+          const t = tiArr[i];
+          const sinT = Math.sin(t), cosT = Math.cos(t);
+          const d = 1.0 + sinT * sinT;
+          ixArr[i] = (a * cosT / d) * s;
+          iyArr[i] = ty - (a * sinT * cosT / d) * s;
+        }
+      }
+
+      function createRng(seed) {
+        let a = seed >>> 0;
+        return () => {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+
+      function resizeCanvas() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        canvas.width = Math.round(WIN_W * dpr);
+        canvas.height = Math.round(WIN_H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.textBaseline = "top";
+        ctx.textAlign = "left";
+        ctx.font = `700 ${CELL_H}px Consolas, "DejaVu Sans Mono", Courier, monospace`;
+      }
+      window.addEventListener("resize", resizeCanvas);
+
+      function renderScene(t) {
+        const b = beatVal(t);
+        const dtFin = Math.max(0.0, t - T_FIN);
+        const kick = Math.max(0.0, 0.05 * Math.exp(-0.25 * dtFin) * (t - T_FIN));
+        const scale = 1.0 + 0.045 * b + kick;
+
+        const pDraw = smooth(t / DRAW);
+        const fillF = smooth((t - T_FILL) / 4.0);
+        const finaleF = smooth((t - T_FIN) / 3.0);
+        const heartDrawFactor = 0.55 + 0.45 * pDraw;
+        const infDrawFactor = 0.45 + 0.55 * smooth((t - 0.5) / DRAW);
+
+        const { tipY, topY } = computeHeartCurve(scale);
+        computeInfCurve(1.0 + 0.02 * b);
+
+        const liquidLevel = tipY - (tipY - topY + 24.0) * fillF;
+        const invScale215 = 1.0 / (215.0 * scale);
+        const invScale195 = 1.0 / (195.0 * scale);
+
+        const beatIdx = Math.max(0, Math.floor(t / T_BEAT));
+        const rings = [];
+        for (let k = Math.max(0, beatIdx - 3); k <= beatIdx; k++) {
+          const age = t - k * T_BEAT;
+          if (age >= 0.0 && age < 1.8) {
+            rings.push({ radius: 25.0 + age * 210.0, fade: (1.0 - age / 1.8) * 0.45 });
+          }
+        }
+
+        const inv11_5 = 1.0 / 11.5, inv10_5 = 1.0 / 10.5, inv12_0 = 1.0 / 12.0;
+
+        for (let i = 0; i < TOTAL_CELLS; i++) {
+          const x = gx[i], y = gy[i];
+
+          let minH2 = Infinity;
+          for (let j = 0; j < HEART_SAMPLES; j++) {
+            const dx = x - hxArr[j], dy = y - hyArr[j];
+            const d2 = dx * dx + dy * dy;
+            if (d2 < minH2) minH2 = d2;
+          }
+          const distH = Math.sqrt(minH2);
+
+          let minI2 = Infinity;
+          for (let j = 0; j < INF_SAMPLES; j++) {
+            const dx = x - ixArr[j], dy = y - iyArr[j];
+            const d2 = dx * dx + dy * dy;
+            if (d2 < minI2) minI2 = d2;
+          }
+          const distI = Math.sqrt(minI2);
+
+          const nx = x * invScale215;
+          const ny = (y + 20.0) * invScale195;
+          const tmp = ny - 0.35 * Math.abs(nx);
+          const inside = nx * nx + tmp * tmp < 0.62;
+          const liquid = inside && y > liquidLevel;
+
+          const shVal = distH * inv11_5;
+          const strokeH = Math.exp(-(shVal * shVal)) * heartDrawFactor;
+
+          const siVal = distI * inv10_5;
+          const strokeI = Math.exp(-(siVal * siVal)) * infDrawFactor;
+
+          const liqLum = liquid ? 0.32 + 0.22 * b + 0.12 * finaleF : 0.0;
+
+          let ringLum = 0.0;
+          if (rings.length > 0) {
+            const rCenter = Math.hypot(x, y + 15.0);
+            for (let r = 0; r < rings.length; r++) {
+              const rDist = Math.abs(rCenter - rings[r].radius) * inv12_0;
+              ringLum += rings[r].fade * Math.exp(-(rDist * rDist));
+            }
+          }
+
+          const core = Math.max(strokeH * (0.5 + 0.6 * b), strokeI * 0.85) + ringLum;
+          let shine = core + liqLum + 0.25 * finaleF;
+          if (shine < 0.0) shine = 0.0;
+          else if (shine > 1.4) shine = 1.4;
+          shineBuf[i] = shine;
+
+          let cr = SCARLET[0] * 0.35, cg = SCARLET[1] * 0.35, cb = SCARLET[2] * 0.35;
+          if (strokeH > 0.12 || liquid) {
+            cr = SCARLET[0]; cg = SCARLET[1]; cb = SCARLET[2];
+          }
+          if (strokeI > 0.18) {
+            cr = cr * 0.35 + WHITE[0] * 0.65;
+            cg = cg * 0.35 + WHITE[1] * 0.65;
+            cb = cb * 0.35 + WHITE[2] * 0.65;
+          }
+          if (core > 0.72 || finaleF > 0.65) {
+            cr = cr * 0.3 + WHITE[0] * 0.7;
+            cg = cg * 0.3 + WHITE[1] * 0.7;
+            cb = cb * 0.3 + WHITE[2] * 0.7;
+          }
+
+          rgbR[i] = cr; rgbG[i] = cg; rgbB[i] = cb;
+        }
+
+        const rng = createRng(Math.floor(t * 24.0) + 1337);
+        const numStars = finaleF < 0.5 ? 14 : 24;
+        for (let s = 0; s < numStars; s++) {
+          const angle = rng() * 2.0 * Math.PI;
+          const dist = 20.0 + rng() * 290.0;
+          let sx = Math.floor((Math.cos(angle) * dist + WIN_W * 0.5) / CELL_W);
+          let sy = Math.floor((Math.sin(angle) * dist + WIN_H * 0.5) / CELL_H);
+          sx = Math.max(0, Math.min(COLS - 1, sx));
+          sy = Math.max(0, Math.min(ROWS - 1, sy));
+          const idx = sy * COLS + sx;
+          shineBuf[idx] = 1.35;
+          const palette = rng() > 0.35 ? GOLD : WHITE;
+          rgbR[idx] = palette[0]; rgbG[idx] = palette[1]; rgbB[idx] = palette[2];
+        }
+
+        ctx.fillStyle = BG_COLOR;
+        ctx.fillRect(0, 0, WIN_W, WIN_H);
+
+        for (let r = 0; r < ROWS; r++) {
+          const py = r * CELL_H;
+          const rowOff = r * COLS;
+          for (let c = 0; c < COLS; c++) {
+            const idx = rowOff + c;
+            let lumNorm = shineBuf[idx] / 1.2;
+            if (lumNorm <= 0.0) continue;
+            if (lumNorm > 1.0) lumNorm = 1.0;
+
+            const charIdx = Math.min(RAMP_LEN - 1, Math.floor(lumNorm * (RAMP_LEN - 1)));
+            const ch = ASCII_RAMP[charIdx];
+            if (ch === " ") continue;
+
+            const cr = Math.min(255, Math.max(0, (rgbR[idx] * lumNorm) | 0));
+            const cg = Math.min(255, Math.max(0, (rgbG[idx] * lumNorm) | 0));
+            const cb = Math.min(255, Math.max(0, (rgbB[idx] * lumNorm) | 0));
+
+            ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+            ctx.fillText(ch, c * CELL_W, py);
+          }
+        }
+      }
+
+      let paused = false;
+      let elapsed = 0;
+      let lastNow = performance.now();
+
+      const toggleBtn = document.getElementById("toggleBtn");
+      const restartBtn = document.getElementById("restartBtn");
+
+      toggleBtn.addEventListener("click", () => {
+        paused = !paused;
+        toggleBtn.textContent = paused ? "Resume" : "Pause";
+        lastNow = performance.now();
+      });
+
+      restartBtn.addEventListener("click", () => {
+        elapsed = 0;
+        lastNow = performance.now();
+        renderScene(0);
+      });
+
+      function animate(now) {
+        const dt = (now - lastNow) / 1000.0;
+        lastNow = now;
+        if (!paused) elapsed += dt;
+        renderScene(elapsed);
+        requestAnimationFrame(animate);
+      }
+
+      resizeCanvas();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>
