@@ -35,8 +35,7 @@
 <body>
   <canvas id="asciiCanvas"></canvas>
 
-  <!-- Audio menggunakan URL raw GitHub -->
-  <audio id="bgMusic" loop preload="auto" autoplay>
+  <audio id="bgMusic" loop preload="auto" autoplay playsinline>
     <source
       src="https://raw.githubusercontent.com/bara0015/loveyou/3c59eefc6ea2bcc09c05fe8635ec18fced7cb72f/ssstik.io_1797823300684.mp3"
       type="audio/mpeg"
@@ -44,7 +43,6 @@
   </audio>
 
   <div class="hud">
-    <button id="musicBtn" type="button">🔊 Music</button>
     <button id="toggleBtn" type="button">Pause</button>
     <button id="restartBtn" type="button">Restart</button>
   </div>
@@ -52,50 +50,35 @@
   <script>
     (() => {
       // ============================================================
-      // 0. Audio Autoplay Setup (dengan fallback interaksi pertama)
+      // 0. Autoplay Tanpa Tombol Musik
       // ============================================================
       const bgMusic = document.getElementById("bgMusic");
-      const musicBtn = document.getElementById("musicBtn");
 
-      function updateMusicBtn() {
-        musicBtn.textContent = bgMusic.paused ? "🔇 Play Music" : "🔊 Music On";
+      function startAutoMusic() {
+        bgMusic.muted = false;
+        bgMusic.play().catch(() => {
+          // Fallback jika browser memblokir suara saat pertama buka:
+          // jalankan dulu dalam keadaan mute, lalu buka suara saat ada sentuhan pertama
+          bgMusic.muted = true;
+          bgMusic.play().catch(() => {});
+        });
       }
 
-      function tryPlayMusic() {
-        if (!bgMusic.paused) return;
-        const playPromise = bgMusic.play();
-        if (playPromise !== undefined) {
-          playPromise
-            .then(() => {
-              updateMusicBtn();
-              window.removeEventListener("click", unlockAudio);
-              window.removeEventListener("touchstart", unlockAudio);
-            })
-            .catch(() => {
-              // Browser memblokir autoplay, tunggu interaksi pertama user
-              updateMusicBtn();
-            });
-        }
+      function unlockSoundOnce() {
+        bgMusic.muted = false;
+        bgMusic.play().then(() => {
+          window.removeEventListener("pointerdown", unlockSoundOnce);
+          window.removeEventListener("touchstart", unlockSoundOnce);
+          window.removeEventListener("keydown", unlockSoundOnce);
+        }).catch(() => {});
       }
 
-      function unlockAudio(e) {
-        if (e.target === musicBtn) return;
-        tryPlayMusic();
-      }
-
-      // Coba putar otomatis saat halaman terbuka
-      window.addEventListener("load", tryPlayMusic);
-      window.addEventListener("click", unlockAudio, { passive: true });
-      window.addEventListener("touchstart", unlockAudio, { passive: true });
-
-      musicBtn.addEventListener("click", () => {
-        if (bgMusic.paused) {
-          bgMusic.play().then(updateMusicBtn).catch(() => {});
-        } else {
-          bgMusic.pause();
-          updateMusicBtn();
-        }
-      });
+      startAutoMusic();
+      window.addEventListener("load", startAutoMusic);
+      document.addEventListener("DOMContentLoaded", startAutoMusic);
+      window.addEventListener("pointerdown", unlockSoundOnce, { passive: true });
+      window.addEventListener("touchstart", unlockSoundOnce, { passive: true });
+      window.addEventListener("keydown", unlockSoundOnce);
 
       // ============================================================
       // 1. Constants (exact match to Python/Pygame script)
@@ -362,12 +345,21 @@
       toggleBtn.addEventListener("click", () => {
         paused = !paused;
         toggleBtn.textContent = paused ? "Resume" : "Pause";
+        if (paused) {
+          bgMusic.pause();
+        } else {
+          bgMusic.muted = false;
+          bgMusic.play().catch(() => {});
+        }
         lastNow = performance.now();
       });
 
       restartBtn.addEventListener("click", () => {
         elapsed = 0;
         lastNow = performance.now();
+        bgMusic.currentTime = 0;
+        bgMusic.muted = false;
+        bgMusic.play().catch(() => {});
         renderScene(0);
       });
 
